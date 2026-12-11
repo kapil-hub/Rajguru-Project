@@ -20,7 +20,7 @@ class ViewTheoryMarks extends Component
     public function mount(): void
     {
         $teacherId = (int) Auth::guard('teacher')->id();
-        $paperIds = StudentTheoryMark::query()
+        $paperIds = StudentTheoryMark::forCurrentAcademicSession()
             ->where('teacher_id', $teacherId)
             ->distinct()
             ->pluck('paper_id');
@@ -68,18 +68,15 @@ class ViewTheoryMarks extends Component
     {
         return Paper::query()
             ->eligibleForTheoryMarksByCoordinator((int) Auth::guard('teacher')->id())
-            ->whereExists(function ($query) {
-                $query->selectRaw('1')
-                    ->from('student_theory_marks')
-                    ->whereColumn('student_theory_marks.paper_id', 'paper_master.id')
-                    ->where('student_theory_marks.teacher_id', (int) Auth::guard('teacher')->id());
-            })
+            ->whereIn('id', StudentTheoryMark::forCurrentAcademicSession()
+                    ->where('teacher_id', (int) Auth::guard('teacher')->id())
+                    ->select('paper_id'))
             ->findOrFail($paperId);
     }
 
     private function marksForPaper(int $paperId)
     {
-        return StudentTheoryMark::query()
+        return StudentTheoryMark::forCurrentAcademicSession()
             ->with(['student.academic.course'])
             ->where('teacher_id', (int) Auth::guard('teacher')->id())
             ->where('paper_id', $paperId)

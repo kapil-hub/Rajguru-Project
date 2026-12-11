@@ -11,6 +11,7 @@ use App\Models\Room;
 use App\Models\Teacher;
 use App\Models\PaperTimetable;
 use App\Models\TimetableSlot;
+use App\Models\AttendanceSetting;
 
 class TimetableManager extends Component
 {
@@ -102,15 +103,22 @@ public $selected_filter_batches = [];
         $studentCount = $this->getPaperStudentCount();
         $startTime = $this->normalizeTimeValue($this->start_time);
         $endTime = $this->normalizeTimeValue($this->end_time);
+        $activeSetting = AttendanceSetting::where('status', 1)->latest('id')->first();
         
         $this->rooms = Room::query()
             ->when($studentCount > 0, function ($query) use ($studentCount) {
                 $query->whereNotNull('capacity')
                     ->where('capacity', '>=', $studentCount);
             })
-            ->whereDoesntHave('paperTimetables', function ($query) use ($startTime, $endTime) {
+            ->whereDoesntHave('paperTimetables', function ($query) use ($startTime, $endTime, $activeSetting) {
                 $query->where('day_name', $this->day_name)
                     ->whereRaw('start_time < ? AND end_time > ?', [$endTime, $startTime]);
+
+                if ($activeSetting) {
+                    $semesterParity = $activeSetting->semester_type === 'odd' ? 1 : 0;
+                    $query->where('academic_session', $activeSetting->academic_session);
+                    $query->whereRaw('(semester % 2) = ?', [$semesterParity]);
+                }
 
                 if ($this->selectedTimetableId) {
                     $query->where('id', '!=', $this->selectedTimetableId);
@@ -145,7 +153,7 @@ public $selected_filter_batches = [];
 
     public function openTimetableCalendar($timetableId, $mode = 'view')
     {
-        $timetable = PaperTimetable::findOrFail($timetableId);
+        $timetable = PaperTimetable::forCurrentAcademicSession()->findOrFail($timetableId);
 
         if (auth('teacher')->check() && $mode === 'edit') {
             if (is_null($timetable->created_by_type) || $timetable->created_by_type === 'admin') {
@@ -207,7 +215,9 @@ public $selected_filter_batches = [];
             return;
         }
 
-        $slot = PaperTimetable::with(['paper', 'room', 'teacher'])->findOrFail($slotId);
+        $slot = PaperTimetable::forCurrentAcademicSession()
+            ->with(['paper', 'room', 'teacher'])
+            ->findOrFail($slotId);
 
         if (auth('teacher')->check()) {
             if (is_null($slot->created_by_type) || $slot->created_by_type === 'admin') {
@@ -338,11 +348,17 @@ public $selected_filter_batches = [];
             return;
         }
 
-        $query = PaperTimetable::with(['paper', 'room'])
+        $query = PaperTimetable::forCurrentAcademicSession()
+            ->with(['paper', 'room'])
             ->where('department_id', $this->department_id)
             ->where('course_id', $this->course_id)
             ->where('semester', $this->semester)
             ->where('paper_id', $this->paper_id);
+
+        $activeSetting = AttendanceSetting::where('status', 1)->latest('id')->first();
+        if ($activeSetting) {
+            $query->where('academic_session', $activeSetting->academic_session);
+        }
 
         if (count($this->selected_filter_batches) > 0) {
             $query->where(function ($q) {
@@ -465,6 +481,16 @@ public function save()
             'end_time.required' => 'End time is required.',
         ]);
 
+        $activeSetting = AttendanceSetting::where('status', 1)->latest('id')->first();
+        if ($activeSetting) {
+            $requiredParity = $activeSetting->semester_type === 'odd' ? 1 : 0;
+            if (((int) $this->semester % 2) !== $requiredParity) {
+                throw ValidationException::withMessages([
+                    'semester' => 'The selected semester does not match the active academic session settings.',
+                ]);
+            }
+        }
+
         $this->loadAvailableRooms();
 
         if ($this->rooms->isEmpty() || ! $this->rooms->firstWhere('id', $this->room_id)) {
@@ -477,6 +503,7 @@ public function save()
             'department_id' => $this->department_id,
             'course_id'     => $this->course_id,
             'semester'      => $this->semester,
+            'academic_session' => $activeSetting?->academic_session,
             'paper_id'      => $this->paper_id,
             'teacher_id'    => $this->teacher_id,
             'room_id'       => $this->room_id,
@@ -488,19 +515,19 @@ public function save()
             'is_practical'  => $this->is_practical,
             'is_coordinator'=> $this->is_coordinator,
             'batches'       => $this->selectedTimetableId 
-                               ? PaperTimetable::findOrFail($this->selectedTimetableId)->batches 
+                               ? PaperTimetable::forCurrentAcademicSession()->findOrFail($this->selectedTimetableId)->batches
                                : (count($this->selected_filter_batches) > 0 ? implode(',', $this->selected_filter_batches) : null),
         ];
 
         if ($this->selectedTimetableId) {
-            $slot = PaperTimetable::findOrFail($this->selectedTimetableId);
+            $slot = PaperTimetable::forCurrentAcademicSession()->findOrFail($this->selectedTimetableId);
             if (auth('teacher')->check()) {
                 if (is_null($slot->created_by_type) || $slot->created_by_type === 'admin') {
                     session()->flash('error', 'You cannot edit timetables created by an admin.');
                     return;
                 }
             }
-            PaperTimetable::whereKey($this->selectedTimetableId)->update($payload);
+            PaperTimetable::forCurrentAcademicSession()->whereKey($this->selectedTimetableId)->update($payload);
             session()->flash('success', 'Timetable updated successfully.');
         } else {
             if (auth('admin')->check()) {
@@ -535,7 +562,7 @@ public function save()
 }
 
 public function deleteTimetable($id){
-    $timetable = PaperTimetable::findOrFail($id);
+    $timetable = PaperTimetable::forCurrentAcademicSession()->findOrFail($id);
     if (auth('teacher')->check()) {
         if (is_null($timetable->created_by_type) || $timetable->created_by_type === 'admin') {
             session()->flash('error', 'You cannot delete timetables created by an admin.');
@@ -554,7 +581,9 @@ public function deleteTimetable($id){
     public function render()
     {
         $departmentsQuery = Departments::query();
-        $timetablesQuery = PaperTimetable::with(['paper', 'room', 'teacher'])->latest();
+        $timetablesQuery = PaperTimetable::forCurrentAcademicSession()
+            ->with(['paper', 'room', 'teacher'])
+            ->latest();
 
         if (auth('teacher')->check()) {
             $deptId = auth('teacher')->user()->department_id;

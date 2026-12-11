@@ -7,6 +7,8 @@ use App\Models\StudentDailyAttendance;
 use Illuminate\Http\Request;
 use App\Models\Student;
 use App\Models\PaperTimetable;
+use App\Models\AttendanceSetting;
+use App\Models\TimetableHeldPool;
 use Carbon\Carbon;
 
 class DailyAttendanceController extends Controller
@@ -19,8 +21,20 @@ class DailyAttendanceController extends Controller
                 ->with('error', 'Future month attendance cannot be filled.');
         }
 
-        $assignment = \App\Models\TimetableHeldPool::findOrFail($assignmentId);
-        $slots = PaperTimetable::where('teacher_id', $assignment->teacher_id)
+        $activeSetting = AttendanceSetting::current();
+        abort_if(
+            $activeSetting && (
+                $activeSetting->attendance_type !== 'daily'
+                || ! $activeSetting->includesMonthYear((int) $month, (int) $year)
+            ),
+            404
+        );
+
+        $assignment = TimetableHeldPool::forCurrentAcademicSession()
+            ->where('teacher_id', auth('teacher')->id())
+            ->findOrFail($assignmentId);
+        $slots = PaperTimetable::forCurrentAcademicSession()
+            ->where('teacher_id', $assignment->teacher_id)
             ->where('course_id', $assignment->course_id)
             ->where('semester', $assignment->semester_id)
             ->where('paper_id', $assignment->paper_master_id)
@@ -48,6 +62,31 @@ class DailyAttendanceController extends Controller
 
     public function store(Request $request)
     {
+        $request->validate([
+            'course_id' => 'required|integer',
+            'semester_id' => 'required|integer',
+            'paper_master_id' => 'required|integer',
+            'attendance_date' => 'required|date',
+        ]);
+
+        $activeSetting = AttendanceSetting::current();
+        abort_unless(
+            PaperTimetable::forCurrentAcademicSession()
+                ->where('teacher_id', auth('teacher')->id())
+                ->where('course_id', $request->course_id)
+                ->where('semester', $request->semester_id)
+                ->where('paper_id', $request->paper_master_id)
+                ->exists(),
+            403
+        );
+        abort_if(
+            $activeSetting && (
+                $activeSetting->attendance_type !== 'daily'
+                || ! $activeSetting->includesDate($request->attendance_date)
+            ),
+            403
+        );
+        abort_if(Carbon::parse($request->attendance_date)->isFuture(), 403);
 
         $students = Student::whereHas('academic', function ($q) use ($request) {
                 $q->where('course_id', $request->course_id);

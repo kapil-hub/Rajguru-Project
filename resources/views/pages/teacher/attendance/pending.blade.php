@@ -43,7 +43,7 @@
 
                 @if(!$setting)
                     <div class="mt-4 text-sm text-red-600 font-semibold">
-                        Attendance configuration not defined by admin.
+                        Academic session settings have not been configured by the admin.
                     </div>
                 @else
                     <div class="mt-3">

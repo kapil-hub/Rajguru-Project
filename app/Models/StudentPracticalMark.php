@@ -2,14 +2,18 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\ScopesToCurrentAcademicSession;
 use Illuminate\Database\Eloquent\Model;
 
 class StudentPracticalMark extends Model
 {
+    use ScopesToCurrentAcademicSession;
+
     protected $fillable = [
         'student_id',
         'paper_id',
         'teacher_id',
+        'academic_session',
         'continuous_assessment',
         'end_sem_practical',
         'viva_voce',

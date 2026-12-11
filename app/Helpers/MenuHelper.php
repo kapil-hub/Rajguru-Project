@@ -256,10 +256,10 @@ class MenuHelper
             ],
             [
                 'icon' => 'pages',
-                'name' => 'Attendence Configuration',
+                'name' => 'Academic Session Settings',
                 'path' => '/attendance-settings',
                 'permission' => auth('admin')->check() ? true : False,
-                'class' => request()->routeIs('admin.attendance.monitoring') ? 'menu-item-active' : 'menu-item-inactive',
+                'class' => request()->routeIs('admin.attendance.settings') ? 'menu-item-active' : 'menu-item-inactive',
             ],
             [
                 'icon' => 'pages',

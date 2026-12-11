@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 
 class PaperTimetable extends Model
@@ -10,6 +11,7 @@ class PaperTimetable extends Model
         'department_id',
         'course_id',
         'semester',
+        'academic_session',
         'paper_id',
         'teacher_id',
         'room_id',
@@ -25,6 +27,21 @@ class PaperTimetable extends Model
         'created_by_type',
         'batches'
     ];
+
+    public function scopeForCurrentAcademicSession(Builder $query): Builder
+    {
+        $setting = AttendanceSetting::current();
+
+        if (! $setting) {
+            return $query;
+        }
+
+        $semesterParity = $setting->semester_type === 'odd' ? 1 : 0;
+
+        return $query
+            ->where('academic_session', $setting->academic_session)
+            ->whereRaw('(semester % 2) = ?', [$semesterParity]);
+    }
 
     public function paper()
     {

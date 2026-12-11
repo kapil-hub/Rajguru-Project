@@ -2,14 +2,18 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\ScopesToCurrentAcademicSession;
 use Illuminate\Database\Eloquent\Model;
 
 class StudentTheoryMark extends Model
 {
+    use ScopesToCurrentAcademicSession;
+
     protected $fillable = [
         'student_id',
         'paper_id',
         'teacher_id',
+        'academic_session',
         'theory_marks',
     ];
 

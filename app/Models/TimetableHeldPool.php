@@ -2,16 +2,20 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\ScopesToCurrentAcademicSession;
 use Illuminate\Database\Eloquent\Model;
 
 class TimetableHeldPool extends Model
 {
+    use ScopesToCurrentAcademicSession;
+
     protected $table = 'timetable_held_pools';
 
     protected $fillable = [
         'teacher_id',
         'course_id',
         'semester_id',
+        'academic_session',
         'paper_master_id',
         'section',
         'batch_identifier',

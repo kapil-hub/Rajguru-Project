@@ -24,6 +24,7 @@ class OutstandingActionController extends Controller
 
         if ($teacher) {
             $myRequests = LateHeldRequest::with(['teacher', 'substituteTeacher', 'timetable.paper', 'timetable.course', 'timetable.room', 'timetable.teacher'])
+                ->whereHas('timetable', fn ($query) => $query->forCurrentAcademicSession())
                 ->where(function ($query) use ($teacher) {
                     $query->where('teacher_id', $teacher->id)
                         ->orWhere('substitute_teacher_id', $teacher->id);
@@ -34,6 +35,7 @@ class OutstandingActionController extends Controller
             if ($this->canApproveOutstandingRequests($teacher)) {
                 $pendingRequests = LateHeldRequest::with(['teacher', 'substituteTeacher', 'timetable.paper', 'timetable.course', 'timetable.room', 'timetable.teacher'])
                     ->where('status', 'pending')
+                    ->whereHas('timetable', fn ($query) => $query->forCurrentAcademicSession())
                     ->when(!$this->canApproveAllOutstandingRequests($teacher), fn ($query) => $this->scopePendingRequestsToTeacherDepartment($query, $teacher))
                     ->latest()
                     ->get();
@@ -65,7 +67,8 @@ class OutstandingActionController extends Controller
             abort(403);
         }
 
-        $teacherSlots = PaperTimetable::with(['paper', 'course', 'room'])
+        $teacherSlots = PaperTimetable::forCurrentAcademicSession()
+            ->with(['paper', 'course', 'room'])
             ->where('teacher_id', $teacher->id)
             ->orderByRaw("FIELD(day_name, 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday')")
             ->orderBy('start_time')
@@ -82,7 +85,8 @@ class OutstandingActionController extends Controller
             abort(403);
         }
 
-        $teacherSlots = PaperTimetable::with(['paper', 'course', 'room', 'teacher'])
+        $teacherSlots = PaperTimetable::forCurrentAcademicSession()
+            ->with(['paper', 'course', 'room', 'teacher'])
             ->where('teacher_id', '!=', $teacher->id)
             ->where(function ($query) use ($teacher) {
                 $query->where('department_id', $teacher->department_id)
@@ -113,7 +117,7 @@ class OutstandingActionController extends Controller
             'reason' => 'required|string|min:10|max:1500',
         ]);
 
-        $slot = PaperTimetable::findOrFail($data['paper_timetable_id']);
+        $slot = PaperTimetable::forCurrentAcademicSession()->findOrFail($data['paper_timetable_id']);
 
         if ((int) $slot->teacher_id !== (int) $teacher->id) {
             abort(403);
@@ -164,7 +168,9 @@ class OutstandingActionController extends Controller
             'reason' => 'required|string|min:10|max:1500',
         ]);
 
-        $slot = PaperTimetable::with('teacher')->findOrFail($data['paper_timetable_id']);
+        $slot = PaperTimetable::forCurrentAcademicSession()
+            ->with('teacher')
+            ->findOrFail($data['paper_timetable_id']);
 
         if ((int) $slot->teacher_id === (int) $teacher->id) {
             return back()->withInput()->with('error', 'Please use Late Held Request for your own timetable slot.');
@@ -278,9 +284,11 @@ class OutstandingActionController extends Controller
         $marker = $date->toDateString() . ':' . $slot->id;
         $batchIdentifier = $this->batchIdentifier($slot);
 
-        $alreadyMarked = TimetableHeldPool::where('teacher_id', $lateHeldRequest->teacher_id)
+        $alreadyMarked = TimetableHeldPool::forCurrentAcademicSession()
+            ->where('teacher_id', $lateHeldRequest->teacher_id)
             ->where('course_id', $slot->course_id)
             ->where('semester_id', $slot->semester)
+            ->where('academic_session', $slot->academic_session)
             ->where('paper_master_id', $slot->paper_id)
             ->where('batch_identifier', $batchIdentifier)
             ->where('month', $date->month)
@@ -317,10 +325,11 @@ class OutstandingActionController extends Controller
         $students = $studentsQuery->get();
 
         foreach ($students->groupBy(fn ($student) => strtoupper(trim((string) ($student->academic->section ?? ''))) ?: 'A') as $section => $sectionStudents) {
-            $pool = TimetableHeldPool::firstOrNew([
+            $pool = TimetableHeldPool::forCurrentAcademicSession()->firstOrNew([
                 'teacher_id' => $lateHeldRequest->teacher_id,
                 'course_id' => $slot->course_id,
                 'semester_id' => $slot->semester,
+                'academic_session' => $slot->academic_session,
                 'paper_master_id' => $slot->paper_id,
                 'section' => $section,
                 'batch_identifier' => $batchIdentifier,

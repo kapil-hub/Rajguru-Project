@@ -7,6 +7,7 @@ use App\Models\Student;
 use App\Models\Paper;
 use App\Models\PaperTimetable;
 use App\Models\StudentPracticalMark;
+use App\Models\AttendanceSetting;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Support\Facades\Auth;
 
@@ -26,8 +27,9 @@ class PracticalMarks extends Component
         // Get assigned practical paper IDs
 
         
-        $paperIds = PaperTimetable::where('is_practical', true)
-            ->where('teacher_id', Auth::id())
+        $paperIds = PaperTimetable::forCurrentAcademicSession()
+            ->where('is_practical', true)
+            ->where('teacher_id', Auth::guard('teacher')->id())
             ->pluck('paper_id')
             ->toArray();
 
@@ -53,7 +55,7 @@ class PracticalMarks extends Component
         // Preload existing marks
         foreach ($this->students as $student) {
 
-            $existing = StudentPracticalMark::where([
+            $existing = StudentPracticalMark::forCurrentAcademicSession()->where([
                 'student_id' => $student->id,
                 'paper_id'   => $this->selectedPaper,
             ])->first();
@@ -103,13 +105,10 @@ class PracticalMarks extends Component
         return Paper::query()
             ->whereKey($this->selectedPaper)
             ->where('number_of_practicals', '>', 0)
-            ->whereExists(function ($query) {
-                $query->selectRaw('1')
-                    ->from('paper_timetables')
-                    ->whereColumn('paper_timetables.paper_id', 'paper_master.id')
-                    ->where('paper_timetables.teacher_id', Auth::guard('teacher')->id())
-                    ->where('paper_timetables.is_practical', true);
-            })
+            ->whereIn('id', PaperTimetable::forCurrentAcademicSession()
+                ->where('teacher_id', Auth::guard('teacher')->id())
+                ->where('is_practical', true)
+                ->select('paper_id'))
             ->firstOrFail();
     }
 
@@ -211,6 +210,9 @@ class PracticalMarks extends Component
 
     public function saveMarks()
     {
+        $this->assignedPracticalPaper();
+        $academicSession = AttendanceSetting::current()?->academic_session;
+
         if ($this->hasMarkErrors) {
             session()->flash('error', 'Please review corrected marks before saving.');
             $this->hasMarkErrors = false;
@@ -233,9 +235,11 @@ class PracticalMarks extends Component
                 [
                     'student_id' => $student->id,
                     'paper_id'   => $this->selectedPaper,
+                    'academic_session' => $academicSession,
                 ],
                 [
-                    'teacher_id'            => Auth::id(),
+                    'teacher_id'            => Auth::guard('teacher')->id(),
+                    'academic_session'     => $academicSession,
                     'continuous_assessment' => $ca,
                     'end_sem_practical'     => $esp,
                     'viva_voce'             => $viva,

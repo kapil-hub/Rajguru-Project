@@ -3,6 +3,7 @@
 namespace App\Livewire\Teacher;
 
 use App\Models\Paper;
+use App\Models\AttendanceSetting;
 use App\Models\Student;
 use App\Models\StudentTheoryMark;
 use Barryvdh\DomPDF\Facade\Pdf;
@@ -38,7 +39,8 @@ class TheoryMarks extends Component
 
         $this->students = $this->studentsForPaper($paper->id);
 
-        $existingMarks = StudentTheoryMark::where('paper_id', $paper->id)
+        $existingMarks = StudentTheoryMark::forCurrentAcademicSession()
+            ->where('paper_id', $paper->id)
             ->whereIn('student_id', $this->students->pluck('id'))
             ->get()
             ->keyBy('student_id');
@@ -68,6 +70,7 @@ class TheoryMarks extends Component
     public function saveMarks(): void
     {
         $paper = $this->eligiblePapers()->findOrFail($this->selectedPaper);
+        $academicSession = AttendanceSetting::current()?->academic_session;
         $maxMarks = lectureMarksBreakup((int) $paper->number_of_lectures)['theory'];
 
         $students = Student::whereHas('papers', function (Builder $query) use ($paper) {
@@ -85,9 +88,11 @@ class TheoryMarks extends Component
                 [
                     'student_id' => $student->id,
                     'paper_id' => $paper->id,
+                    'academic_session' => $academicSession,
                 ],
                 [
                     'teacher_id' => Auth::guard('teacher')->id(),
+                    'academic_session' => $academicSession,
                     'theory_marks' => $this->marks[$student->id] ?? null,
                 ]
             );
