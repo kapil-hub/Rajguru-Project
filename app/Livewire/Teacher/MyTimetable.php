@@ -35,7 +35,9 @@ class MyTimetable extends Component
         $teacherId = auth('teacher')->id();
 
         // Get filter options from teacher's own assigned slots
-        $assignedSlots = PaperTimetable::where('teacher_id', $teacherId)->get();
+        $assignedSlots = PaperTimetable::forCurrentAcademicSession()
+            ->where('teacher_id', $teacherId)
+            ->get();
 
         $courses = Courses::whereIn('id', $assignedSlots->pluck('course_id')->unique())->get();
         $semesters = $assignedSlots->pluck('semester')->unique()->sort();
@@ -43,6 +45,7 @@ class MyTimetable extends Component
 
         // Query the timetables to display
         $query = PaperTimetable::with(['paper', 'room', 'course', 'department'])
+            ->forCurrentAcademicSession()
             ->where('teacher_id', $teacherId);
 
         if ($this->course_id) {
@@ -70,7 +73,8 @@ class MyTimetable extends Component
         $slots = $query->get();
         $todayMarkerPrefix = now()->toDateString() . ':';
 
-        $markedTodaySlotIds = TimetableHeldPool::where('teacher_id', $teacherId)
+        $markedTodaySlotIds = TimetableHeldPool::forCurrentAcademicSession()
+            ->where('teacher_id', $teacherId)
             ->where('month', now()->month)
             ->where('year', now()->year)
             ->get(['marked_slots'])
@@ -100,7 +104,7 @@ class MyTimetable extends Component
 
     public function markHeld($slotId)
     {
-        $slot = PaperTimetable::findOrFail($slotId);
+        $slot = PaperTimetable::forCurrentAcademicSession()->findOrFail($slotId);
         $teacherId = auth('teacher')->id();
 
         if ((int) $slot->teacher_id !== (int) $teacherId) {
@@ -121,7 +125,8 @@ class MyTimetable extends Component
         $todaySlotMarker = now()->toDateString() . ':' . $slot->id;
         $batchIdentifier = $this->batchIdentifier($slot);
 
-        $alreadyMarked = TimetableHeldPool::where('teacher_id', $teacherId)
+        $alreadyMarked = TimetableHeldPool::forCurrentAcademicSession()
+            ->where('teacher_id', $teacherId)
             ->where('course_id', $course_id)
             ->where('semester_id', $slot->semester)
             ->where('paper_master_id', $paper_id)
@@ -190,13 +195,15 @@ class MyTimetable extends Component
                 'teacher_id' => $teacherId,
                 'course_id' => $course_id,
                 'semester_id' => $slot->semester,
+                'academic_session' => $slot->academic_session,
                 'paper_master_id' => $paper_id,
                 'batch_identifier' => $batchIdentifier,
                 'month' => $month,
                 'year' => $year,
             ];
 
-            $pool = TimetableHeldPool::where($poolAttributes)
+            $pool = TimetableHeldPool::forCurrentAcademicSession()
+                ->where($poolAttributes)
                 ->where(function ($query) use ($section) {
                     $query->where('section', $section);
 

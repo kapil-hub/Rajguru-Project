@@ -20,7 +20,14 @@ use Barryvdh\DomPDF\Facade\Pdf;
 class IaController extends Controller
 {
     public function index($paperId){
-        $paper = Paper::where("id",$paperId)->get()->first();
+        $paperQuery = Paper::query()->whereKey($paperId);
+        if (Auth::guard('teacher')->check()) {
+            $paperQuery->whereIn('id', PaperTimetable::forCurrentAcademicSession()
+                ->where('teacher_id', Auth::guard('teacher')->id())
+                ->where('is_coordinator', true)
+                ->select('paper_id'));
+        }
+        $paper = $paperQuery->firstOrFail();
         // dd($paper->toArray());
         return view("pages.teacher.ia-attendance",compact('paper'));
     }
@@ -28,7 +35,7 @@ class IaController extends Controller
     public function pendingList() {
         $teacherId = auth('teacher')->id();
 
-        $assignments = \App\Models\TimetableHeldPool::with([
+        $assignments = \App\Models\TimetableHeldPool::forCurrentAcademicSession()->with([
                 'course',
                 'semester',
                 'paperMaster'
@@ -38,7 +45,7 @@ class IaController extends Controller
             ->groupBy('course_id', 'semester_id', 'paper_master_id', 'section')
             ->get();
 
-        $coordinatorAssignments = PaperTimetable::query()
+        $coordinatorAssignments = PaperTimetable::forCurrentAcademicSession()
             ->where('teacher_id', $teacherId)
             ->where('is_coordinator', true)
             ->get(['course_id', 'semester', 'paper_id'])
@@ -61,8 +68,8 @@ class IaController extends Controller
         });
 
         // Group attendance settings by semester for easy access
-        $attendanceSettings = AttendanceSetting::where('status', 1)
-            ->get()
+        $activeSetting = AttendanceSetting::current();
+        $attendanceSettings = ($activeSetting ? collect([$activeSetting]) : collect())
             ->keyBy(fn ($s) => $s->academic_session . '_' . $s->semester_type);
             // echo "<pre>"; print_r($attendanceSettings->toArray());die;
         return view('pages.teacher.iaAttendance.pending', compact(
@@ -75,6 +82,16 @@ class IaController extends Controller
 
 public function loadStudents(Request $request)
     {
+    abort_unless(
+        $this->isCoordinatorForAssignment(
+            (int) Auth::guard('teacher')->id(),
+            (int) $request->course_id,
+            (int) $request->semester_id,
+            (int) $request->paper_id
+        ),
+        403
+    );
+
         $date = Carbon::parse($request->date)->format('Y-m-d');
 
         $students = Student::whereHas('enrollments', function($q) use ($request) {
@@ -114,16 +131,19 @@ public function loadStudents(Request $request)
             403
         );
 
+        $academicSession = AttendanceSetting::current()?->academic_session;
         foreach ($request->totalIaMarks as $studentId => $total) {
 
         IaMark::updateOrCreate(
             [
                 'student_id' => $studentId,
                 'paper_master_id' => $request->paper_master_id,
+                'academic_session' => $academicSession,
             ],
             [
                 'course_id' => $request->course_id,
                 'semester_id' => $request->semester_id,
+                'academic_session' => $academicSession,
                 'section' => $request->section,
                 'tute_ca' => $request->tuteCaMarks[$studentId] ?? null,
                 'tute_attendance'=>$request->tuteAttendanceMarks[$studentId] ?? null,
@@ -143,7 +163,9 @@ public function loadStudents(Request $request)
 
     public function fillAttendance($assignmentId)
     {
-        $assignment = \App\Models\TimetableHeldPool::findOrFail($assignmentId);
+        $assignment = \App\Models\TimetableHeldPool::forCurrentAcademicSession()
+            ->where('teacher_id', Auth::guard('teacher')->id())
+            ->findOrFail($assignmentId);
 
         abort_unless(
             $this->isCoordinatorForAssignment(
@@ -177,12 +199,13 @@ public function loadStudents(Request $request)
             });
 
         })
+        ->whereHas('academic', fn ($query) => $query->where('current_semester', $assignment->semester_id))
         ->leftJoin('student_academic', 'student_academic.student_user_id', '=', 'student_users.id')
         ->orderBy('student_academic.roll_number')
         ->select('student_users.*')
         ->get();
       
-        $oldAttendences = StudentAttendance::where(
+        $oldAttendencesQuery = StudentAttendance::where(
                 [
                     'paper_master_id' => $assignment->paper_master_id,
                     'course_id'       => $assignment->course_id,
@@ -190,8 +213,21 @@ public function loadStudents(Request $request)
                 ]
             )
             ->whereHas('student.papers', fn ($query) => $query->where('paper_master_id', $assignment->paper_master_id))
-            ->get()
-            ->groupBy('student_id');
+            ;
+
+        $activeSetting = AttendanceSetting::current();
+        if ($activeSetting) {
+            $oldAttendencesQuery->where(function ($query) use ($activeSetting) {
+                foreach ($activeSetting->sessionMonths() as $sessionMonth) {
+                    $query->orWhere(function ($monthQuery) use ($sessionMonth) {
+                        $monthQuery->where('year', $sessionMonth['year'])
+                            ->where('month', $sessionMonth['month']);
+                    });
+                }
+            });
+        }
+
+        $oldAttendences = $oldAttendencesQuery->get()->groupBy('student_id');
            
         $oldAttendences = $oldAttendences->map(function ($records) {
 
@@ -246,11 +282,11 @@ public function loadStudents(Request $request)
                 ];
             })->toArray();
 
-            $oldData =  IaMark::where(
+            $oldData = IaMark::forCurrentAcademicSession()->where(
                     [
                     'paper_master_id' => $assignment->paper_master_id,
-                        'course_id'       => $assignment->course_id,
-                        'semester_id'     => $assignment->semester_id,
+                    'course_id'       => $assignment->course_id,
+                    'semester_id'     => $assignment->semester_id,
                     ])->get()->keyBy("student_id")->toArray();
             // echo "<pre>";print_r($oldData);die;
             
@@ -266,7 +302,7 @@ public function loadStudents(Request $request)
         int $semesterId,
         int $paperMasterId
     ): bool {
-        return PaperTimetable::query()
+        return PaperTimetable::forCurrentAcademicSession()
             ->where('teacher_id', $teacherId)
             ->where('course_id', $courseId)
             ->where('semester', $semesterId)
@@ -281,7 +317,7 @@ public function history()
 
         $sixMonthsAgo = Carbon::now()->subMonths(6);
 
-        $papers = DB::table('ia_marks')
+    $query = DB::table('ia_marks')
             ->join('paper_master', 'paper_master.id', '=', 'ia_marks.paper_master_id')
             ->join('courses', 'courses.id', '=', 'ia_marks.course_id')
             ->where('ia_marks.created_by', $teacherId) // IMPORTANT
@@ -302,8 +338,13 @@ public function history()
                 'ia_marks.semester_id',
                 'ia_marks.section'
             )
-            ->orderByDesc('last_updated')
-            ->get();
+            ->orderByDesc('last_updated');
+
+        if ($setting = AttendanceSetting::current()) {
+            $query->where('ia_marks.academic_session', $setting->academic_session);
+        }
+
+        $papers = $query->get();
         return view('pages.teacher.iaAttendance.history', compact('papers'));
     }
 
@@ -312,7 +353,13 @@ public function history()
 
     $teacherId = auth('teacher')->id();
     $paper = Paper::findOrFail($paperId);
-    $marks = IaMark::with('student')
+    abort_unless(PaperTimetable::forCurrentAcademicSession()
+        ->where('teacher_id', $teacherId)
+        ->where('paper_id', $paperId)
+        ->where('semester', $semesterId)
+        ->where('is_coordinator', true)
+        ->exists(), 403);
+    $marks = IaMark::forCurrentAcademicSession()->with('student')
         ->join('student_users', 'student_users.id', '=', 'ia_marks.student_id')
         ->where('ia_marks.paper_master_id', $paperId)
         ->where('ia_marks.semester_id', $semesterId)
@@ -336,8 +383,14 @@ public function history()
         $teacherId = auth('teacher')->id();
 
         $paper = Paper::findOrFail($paperId);
+        abort_unless(PaperTimetable::forCurrentAcademicSession()
+            ->where('teacher_id', $teacherId)
+            ->where('paper_id', $paperId)
+            ->where('semester', $semesterId)
+            ->where('is_coordinator', true)
+            ->exists(), 403);
 
-        $marks = IaMark::with('student.academic')
+        $marks = IaMark::forCurrentAcademicSession()->with('student.academic')
             ->join('student_users', 'student_users.id', '=', 'ia_marks.student_id')
             ->where('ia_marks.paper_master_id', $paperId)
             ->where('ia_marks.semester_id', $semesterId)

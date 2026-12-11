@@ -2,16 +2,20 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\ScopesToCurrentAcademicSession;
 use Illuminate\Database\Eloquent\Model;
 
 class IaMark extends Model
 {
+    use ScopesToCurrentAcademicSession;
+
     protected $fillable = [
         'student_id',
         'paper_master_id',
         'course_id',
         'semester_id',
         'section',
+        'academic_session',
         'tute_ca',
         'tute_attendance',
         'class_test',

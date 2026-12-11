@@ -23,7 +23,7 @@ class TheoryMarksExport implements FromCollection, WithHeadings, ShouldAutoSize
             ->whereKey($this->paperId)
             ->select('id');
 
-        return StudentTheoryMark::query()
+        $marks = StudentTheoryMark::forCurrentAcademicSession()
             ->with(['student.academic', 'paper.course'])
             ->where('teacher_id', $this->teacherId)
             ->where('paper_id', $this->paperId)
@@ -31,7 +31,9 @@ class TheoryMarksExport implements FromCollection, WithHeadings, ShouldAutoSize
             ->leftJoin('student_academic', 'student_academic.student_user_id', '=', 'student_theory_marks.student_id')
             ->orderBy('student_academic.roll_number')
             ->select('student_theory_marks.*')
-            ->get()
+            ->get();
+
+        return $marks
             ->map(function (StudentTheoryMark $mark) {
                 return [
                     'Student Name' => $mark->student?->name ?? '',

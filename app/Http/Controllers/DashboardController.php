@@ -155,7 +155,9 @@ class DashboardController extends Controller
             $teacher = Teacher::with('details')->where('id', auth('teacher')->user()->id)->first();
             $teacherSubjects = $teacher->details->count();
 
-            $assignedClasses = PaperTimetable::where('teacher_id', auth('teacher')->user()->id)->count();
+            $assignedClasses = PaperTimetable::forCurrentAcademicSession()
+                ->where('teacher_id', auth('teacher')->user()->id)
+                ->count();
 
             return view('pages.dashboards.teacher', compact('teacherSubjects', 'assignedClasses'));
         }

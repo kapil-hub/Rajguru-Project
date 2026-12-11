@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\AttendanceSetting;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 
@@ -33,6 +34,8 @@ class Paper extends Model
 
     public function scopeEligibleForTheoryMarksByCoordinator(Builder $query, int $teacherId): Builder
     {
+        $setting = AttendanceSetting::current();
+
         return $query
             ->where(function (Builder $query) {
                 $query->where(function (Builder $query) {
@@ -47,7 +50,7 @@ class Paper extends Model
                         ->where('number_of_practicals', 0);
                 });
             })
-            ->whereExists(function ($query) use ($teacherId) {
+            ->whereExists(function ($query) use ($teacherId, $setting) {
                 $query->selectRaw('1')
                     ->from('paper_timetables')
                     ->whereColumn('paper_timetables.paper_id', 'paper_master.id')
@@ -55,6 +58,12 @@ class Paper extends Model
                     ->whereColumn('paper_timetables.semester', 'paper_master.semester')
                     ->where('paper_timetables.teacher_id', $teacherId)
                     ->where('paper_timetables.is_coordinator', true);
+
+                if ($setting) {
+                    $semesterParity = $setting->semester_type === 'odd' ? 1 : 0;
+                    $query->where('paper_timetables.academic_session', $setting->academic_session)
+                        ->whereRaw('(paper_timetables.semester % 2) = ?', [$semesterParity]);
+                }
             });
     }
 }
