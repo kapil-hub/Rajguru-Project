@@ -14,12 +14,18 @@ class AdminAttendanceController extends Controller
 {
     public function index(Request $request)
     {
-        // Month & Year
+        $setting = AttendanceSetting::current();
+        $sessionMonths = $setting?->sessionMonths() ?? [];
+
         if ($request->filled('month_year')) {
             [$year, $month] = explode('-', $request->month_year);
         } else {
-            $month = now()->month;
-            $year = now()->year;
+            $currentMonthKey = now()->format('Y-m');
+            $defaultMonth = collect($sessionMonths)->first(
+                fn ($period) => sprintf('%04d-%02d', $period['year'], $period['month']) >= $currentMonthKey
+            ) ?? collect($sessionMonths)->last();
+            $month = $defaultMonth['month'] ?? now()->month;
+            $year = $defaultMonth['year'] ?? now()->year;
         }
 
         $query = DB::table('student_attendances as sa')
@@ -84,26 +90,31 @@ class AdminAttendanceController extends Controller
         $studentIds = $students->pluck('student_id');
         $departments = DB::table('departments')->get();
         $courses = DB::table('courses')->get();
-        $currentYear = now()->year;
-        $next = $currentYear + 1;
-        $prev = $currentYear - 1;
-        $session_1 = $currentYear.'-'.substr($next, -2);
-        $session_2 = $prev.'-'.substr($currentYear, -2);
-        $buttons = AttendanceSetting::whereIn('academic_session', [$session_1, $session_2])->orderBy('id')->get()->last();
-        $markedMonths = StudentAttendance::where('year', $currentYear)
-            ->whereExists(function ($currentPapers) {
-                $currentPapers->selectRaw('1')
-                    ->from('student_papers as sp')
-                    ->whereColumn('sp.student_user_id', 'student_attendances.student_id')
-                    ->whereColumn('sp.paper_master_id', 'student_attendances.paper_master_id');
-            })
-            ->distinct()
-            ->select('month', 'year')->get()->keyBy('month')
-            ->toArray();
+        $markedMonths = collect();
+        if ($sessionMonths) {
+            $markedMonths = StudentAttendance::where(function ($periods) use ($sessionMonths) {
+                    foreach ($sessionMonths as $period) {
+                        $periods->orWhere(function ($monthYear) use ($period) {
+                            $monthYear->where('month', $period['month'])
+                                ->where('year', $period['year']);
+                        });
+                    }
+                })
+                ->whereExists(function ($currentPapers) {
+                    $currentPapers->selectRaw('1')
+                        ->from('student_papers as sp')
+                        ->whereColumn('sp.student_user_id', 'student_attendances.student_id')
+                        ->whereColumn('sp.paper_master_id', 'student_attendances.paper_master_id');
+                })
+                ->distinct()
+                ->select('month', 'year')
+                ->get()
+                ->keyBy(fn ($period) => sprintf('%04d-%02d', $period->year, $period->month));
+        }
 
         return view(
             'pages.admin.attendance-reports.master',
-            compact('students', 'month', 'year', 'departments', 'courses', 'buttons', 'markedMonths')
+            compact('students', 'month', 'year', 'departments', 'courses', 'sessionMonths', 'markedMonths')
         );
 
     }
@@ -112,12 +123,16 @@ class AdminAttendanceController extends Controller
     {
         $month = $request->month;
         $year = $request->year;
-        $breakup = $request->breakup;
+        $breakup = $request->boolean('breakup');
+        $sessionMonths = ! $breakup
+            ? (AttendanceSetting::current()?->sessionMonths() ?? [])
+            : [];
         GenerateAttendanceExcelJob::dispatch(
             $month,
             $year,
             $breakup,
-            auth()->id()
+            auth()->id(),
+            $sessionMonths
         );
 
         return response()->json([

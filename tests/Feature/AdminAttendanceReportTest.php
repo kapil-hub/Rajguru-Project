@@ -2,10 +2,12 @@
 
 use App\Exports\StudentAttendanceMasterExport;
 use App\Http\Controllers\Admin\AdminAttendanceController;
+use App\Models\AttendanceSetting;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Carbon;
 
 beforeEach(function () {
     Schema::create('departments', function (Blueprint $table) {
@@ -45,7 +47,13 @@ beforeEach(function () {
 
     Schema::create('attendance_settings', function (Blueprint $table) {
         $table->id();
+        $table->string('attendance_type');
         $table->string('academic_session');
+        $table->string('semester_type');
+        $table->unsignedInteger('start_month');
+        $table->unsignedInteger('end_month');
+        $table->boolean('status');
+        $table->timestamps();
     });
 
     Schema::create('student_attendances', function (Blueprint $table) {
@@ -71,6 +79,7 @@ beforeEach(function () {
 });
 
 afterEach(function () {
+    Carbon::setTestNow();
     Schema::dropIfExists('student_attendances');
     Schema::dropIfExists('attendance_settings');
     Schema::dropIfExists('paper_master');
@@ -165,4 +174,52 @@ test('attendance Excel filters by year and combines duplicate paper rows', funct
         ->and($overallRows[1][3])->toBe(2)
         ->and($overallRows[1][6])->toBe(16)
         ->and($overallRows[1][7])->toBe(0);
+});
+
+test('even semester report months use the second academic-session year', function () {
+    Carbon::setTestNow('2026-12-11 12:00:00');
+    DB::table('attendance_settings')->insert([
+        'attendance_type' => 'monthly',
+        'academic_session' => '2026-27',
+        'semester_type' => 'even',
+        'start_month' => 1,
+        'end_month' => 6,
+        'status' => 1,
+    ]);
+    insertAttendanceReportStudent(1, 'Student One', 'R001');
+    insertAttendanceReportRow(1, 1, 2027, 4, 3);
+
+    $view = app(AdminAttendanceController::class)->index(Request::create('/admin/attendance', 'GET'));
+    $data = $view->getData();
+
+    expect($data['month'])->toBe(1)
+        ->and($data['year'])->toBe(2027)
+        ->and($data['sessionMonths'][0])->toBe(['month' => 1, 'year' => 2027])
+        ->and($data['markedMonths']->has('2027-01'))->toBeTrue();
+});
+
+test('complete attendance export includes only months in the active semester range', function () {
+    $setting = AttendanceSetting::create([
+        'attendance_type' => 'monthly',
+        'academic_session' => '2026-27',
+        'semester_type' => 'even',
+        'start_month' => 1,
+        'end_month' => 6,
+        'status' => 1,
+    ]);
+    insertAttendanceReportStudent(1, 'Student One', 'R001');
+    insertAttendanceReportRow(1, 12, 2026, 100, 100);
+    insertAttendanceReportRow(1, 1, 2027, 4, 3);
+    insertAttendanceReportRow(1, 6, 2027, 6, 4);
+    insertAttendanceReportRow(1, 7, 2027, 100, 100);
+
+    $rows = (new StudentAttendanceMasterExport(
+        1,
+        2027,
+        false,
+        $setting->sessionMonths()
+    ))->collection();
+
+    expect($rows[0][6])->toBe(10)
+        ->and($rows[0][7])->toBe(7);
 });

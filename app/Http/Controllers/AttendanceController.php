@@ -183,9 +183,10 @@ class AttendanceController extends Controller
             ->all();
         $currentMonthKey = now()->format('Y-m');
         $latestAllowedMonthKey = collect($allowedMonthKeys)->sort()->last();
+        $firstConfiguredMonthKey = $monthOptions[0]['value'] ?? $currentMonthKey;
         $defaultMonthKey = in_array($currentMonthKey, $allowedMonthKeys, true)
             ? $currentMonthKey
-            : ($latestAllowedMonthKey ?? $currentMonthKey);
+            : ($latestAllowedMonthKey ?? $firstConfiguredMonthKey);
         $selectedMonthKey = in_array($request->month_year, $allowedMonthKeys, true)
             ? $request->month_year
             : $defaultMonthKey;
@@ -343,24 +344,14 @@ class AttendanceController extends Controller
     private function configuredMonthOptions($attendanceSettings): array
     {
         $options = [];
-        $currentYear = now()->year;
 
         foreach ($attendanceSettings as $setting) {
-            $sessionStartYear = (int) substr((string) $setting->academic_session, 0, 4);
-            $year = $sessionStartYear > 0 ? $sessionStartYear : $currentYear;
-            $startMonth = (int) $setting->start_month;
-            $endMonth = (int) $setting->end_month;
-            $months = $startMonth <= $endMonth
-                ? range($startMonth, $endMonth)
-                : array_merge(range($startMonth, 12), range(1, $endMonth));
-
-            foreach ($months as $month) {
-                $monthYear = $month >= $startMonth ? $year : $year + 1;
-                $key = sprintf('%04d-%02d', $monthYear, $month);
+            foreach ($setting->sessionMonths() as $period) {
+                $key = sprintf('%04d-%02d', $period['year'], $period['month']);
                 $options[$key] = [
                     'value' => $key,
-                    'label' => Carbon::createFromDate($monthYear, $month, 1)->format('F Y'),
-                    'disabled' => $this->isFutureMonth($month, $monthYear),
+                    'label' => Carbon::createFromDate($period['year'], $period['month'], 1)->format('F Y'),
+                    'disabled' => $this->isFutureMonth($period['month'], $period['year']),
                 ];
             }
         }

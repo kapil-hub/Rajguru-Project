@@ -5,37 +5,40 @@
     <h2 class="text-xl font-bold">Download Attendance Report</h2>
     <div class="bg-white rounded-2xl shadow-md p-6 mb-6 border-l-8 border-indigo-600">
     <div  class="grid grid-cols-1 md:grid-cols-6 gap-4 items-end">
-        {{-- Buttons --}}
-        @for($m = $buttons->start_month;$m <= $buttons->end_month;$m++)
+        @foreach($sessionMonths as $period)
+            @php
+                $monthKey = sprintf('%04d-%02d', $period['year'], $period['month']);
+                $monthMarked = $markedMonths->has($monthKey);
+            @endphp
             <div class="flex gap-2">
                 <button 
                     type="button"
-                    onclick="generateExcel({{ $m }}, {{ $markedMonths[$m]['year'] ?? now()->year }} , true)"
+                    onclick="generateExcel({{ $period['month'] }}, {{ $period['year'] }}, true)"
 
                     class="flex items-center justify-center gap-2
                     flex-1 font-semibold
                     rounded-xl px-2 py-2
-                    shadow-md transition duration-200  {{ isset($markedMonths[$m]) ? ' bg-blue-600 hover:bg-blue-700
+                    shadow-md transition duration-200  {{ $monthMarked ? ' bg-blue-600 hover:bg-blue-700
                     text-white' :'bg-gray-200 text-gray-700 text-gray' }}"
-                    style="{{isset($markedMonths[$m]) ? ' ' :'cursor:not-allowed;'}}"
-                    @disabled(!isset($markedMonths[$m]['year']))
+                    style="{{ $monthMarked ? ' ' :'cursor:not-allowed;'}}"
+                    @disabled(!$monthMarked)
 
-                    title="{{ $markedMonths[$m]['year'] ?? 'Attendance for this month has not been marked yet' }}"
+                    title="{{ $monthMarked ? $period['year'] : 'Attendance for this month has not been marked yet' }}"
                 >
 
                     <img src="/images/download.png" class="w-6 h-6">
 
                     {{ \Carbon\Carbon::createFromDate(
-                        now()->year,
-                        $m,
+                        $period['year'],
+                        $period['month'],
                         1
                     )->format('M') }}
 
-                    {{ $markedMonths[$m]['year'] ?? now()->year }} Attendance
+                    {{ $period['year'] }} Attendance
 
                 </button>
             </div>
-        @endfor
+        @endforeach
         {{-- Buttons
         <div class="flex gap-2">
             <button
@@ -84,15 +87,17 @@
             </button>
         </div> --}}
         {{-- Buttons --}}
-        <div class="flex gap-2" onclick="generateExcel({{ $buttons->start_month }} , {{now()->year}} , false)"> 
-            <button
-                class="flex items-center justify-center gap-2 flex-1 bg-green-600 hover:bg-green-700
-                    text-white font-semibold
-                    rounded-xl px-2 py-2
-                    shadow-md transition duration-200">
-                <img src="/images/download.png" class="w-6 h-6"> Complete Attendance
-            </button>
-        </div>
+        @if($sessionMonths)
+            <div class="flex gap-2" onclick="generateExcel({{ $sessionMonths[0]['month'] }}, {{ $sessionMonths[0]['year'] }}, false)">
+                <button
+                    class="flex items-center justify-center gap-2 flex-1 bg-green-600 hover:bg-green-700
+                        text-white font-semibold
+                        rounded-xl px-2 py-2
+                        shadow-md transition duration-200">
+                    <img src="/images/download.png" class="w-6 h-6"> Complete Attendance
+                </button>
+            </div>
+        @endif
     </div>
 </div>
 </div>

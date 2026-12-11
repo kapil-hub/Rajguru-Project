@@ -24,19 +24,22 @@ class GenerateAttendanceExcelJob implements ShouldQueue
 
     protected $fileName;
 
-    public function __construct($month, $year, $breakup, $userId)
+    protected $sessionMonths;
+
+    public function __construct($month, $year, $breakup, $userId, array $sessionMonths = [])
     {
         $this->month = $month;
         $this->year = $year;
         $this->breakup = $breakup;
         $this->userId = $userId;
+        $this->sessionMonths = $sessionMonths;
         $this->fileName = "attendance_{$month}_{$year}_user_{$userId}.xlsx";
     }
 
     public function handle()
     {
         Excel::store(
-            new StudentAttendanceMasterExport($this->month, $this->year, $this->breakup),
+            new StudentAttendanceMasterExport($this->month, $this->year, $this->breakup, $this->sessionMonths),
             'exports/'.$this->fileName,
             'public'
         );
