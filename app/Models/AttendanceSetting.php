@@ -30,6 +30,10 @@ class AttendanceSetting extends Model
     {
         preg_match('/^(\d{4})/', (string) $this->academic_session, $matches);
         $startYear = isset($matches[1]) ? (int) $matches[1] : now()->year;
+        if ($this->semester_type === 'even' && $this->start_month <= 6) {
+            $startYear++;
+        }
+
         $months = $this->start_month <= $this->end_month
             ? range($this->start_month, $this->end_month)
             : array_merge(range($this->start_month, 12), range(1, $this->end_month));

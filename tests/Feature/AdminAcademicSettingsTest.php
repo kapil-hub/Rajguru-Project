@@ -218,3 +218,20 @@ test('room availability ignores previous sessions and inactive semester types', 
     expect(collect($manager->rooms)->pluck('id')->all())->toBe([$previousSessionRoom, $currentEvenRoom]);
     expect(PaperTimetable::forCurrentAcademicSession()->pluck('room_id')->all())->toBe([$currentOddRoom]);
 });
+
+test('even semester months map to the second year of the academic session', function () {
+    $setting = AttendanceSetting::create([
+        'attendance_type' => 'monthly',
+        'academic_session' => '2026-27',
+        'semester_type' => 'even',
+        'start_month' => 1,
+        'end_month' => 6,
+        'status' => 1,
+    ]);
+
+    $months = $setting->sessionMonths();
+
+    expect($months)->toHaveCount(6)
+        ->and($months[0])->toBe(['month' => 1, 'year' => 2027])
+        ->and($months[5])->toBe(['month' => 6, 'year' => 2027]);
+});

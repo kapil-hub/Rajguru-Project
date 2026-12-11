@@ -28,26 +28,27 @@
     @if($setting)
         <div class="bg-white rounded-xl shadow border p-6">
             <p class="text-green-600 font-semibold mb-4">Active portal configuration</p>
+            @php
+                $sessionMonths = $setting->sessionMonths();
+                $firstSessionMonth = $sessionMonths[0] ?? null;
+                $lastSessionMonth = $sessionMonths[count($sessionMonths) - 1] ?? null;
+            @endphp
 
             <div class="grid grid-cols-2 gap-4 text-sm">
                 <p><strong>Academic Session:</strong> {{ $setting->academic_session }}</p>
                 <p><strong>Attendance Type:</strong> {{ ucfirst($setting->attendance_type) }}</p>
                 <p><strong>Semester Type:</strong> {{ ucfirst($setting->semester_type) }}</p>
                 <p><strong>Month Range:</strong>
-                   {{ \Carbon\Carbon::createFromDate(
-                                    now()->year,
-                                    $setting->start_month,
-                                    1
-                                )->format('M Y')}}  -  {{\Carbon\Carbon::createFromDate(
-                                    now()->year,
-                                    $setting->end_month,
-                                    1
-                                )->format('M Y')}}
+                    @if($firstSessionMonth && $lastSessionMonth)
+                        {{ \Carbon\Carbon::createFromDate($firstSessionMonth['year'], $firstSessionMonth['month'], 1)->format('M Y') }}
+                        -
+                        {{ \Carbon\Carbon::createFromDate($lastSessionMonth['year'], $lastSessionMonth['month'], 1)->format('M Y') }}
+                    @endif
                 </p>
                 <p><strong>Status:</strong> Active</p>
             </div>
             <p class="mt-4 text-xs text-gray-500">
-                These settings can only be edited during {{ \Carbon\Carbon::createFromDate(now()->year, $setting->end_month, 1)->format('F') }}, the final month of this configuration.
+                These settings can only be edited during {{ \Carbon\Carbon::createFromDate($lastSessionMonth['year'], $lastSessionMonth['month'], 1)->format('F Y') }}, the final month of this configuration.
             </p>
         </div>
 

@@ -18,12 +18,14 @@ class StudentAttendanceMasterExport implements FromCollection, ShouldAutoSize, W
     protected $month;
     protected $year;
     protected $breakup;
+    protected $sessionMonths;
 
-    public function __construct($month, $year, $breakup)
+    public function __construct($month, $year, $breakup, array $sessionMonths = [])
     {
         $this->month = $month;
         $this->year = $year;
         $this->breakup = $breakup;
+        $this->sessionMonths = $sessionMonths;
     }
 
     /* ================= HEADINGS ================= */
@@ -91,9 +93,22 @@ class StudentAttendanceMasterExport implements FromCollection, ShouldAutoSize, W
                     ->whereColumn('sp.student_user_id', 'sa.student_id')
                     ->whereColumn('sp.paper_master_id', 'sa.paper_master_id');
             })
-            ->where('sa.year', $this->year)
-            ->when($this->breakup, fn($q) => $q->where('sa.month', $this->month))
-            ->when(!$this->breakup, fn($q) => $q->where('sa.month', '>=', $this->month))
+            ->when($this->breakup, fn ($query) => $query
+                ->where('sa.year', $this->year)
+                ->where('sa.month', $this->month))
+            ->when(! $this->breakup && $this->sessionMonths, function ($query) {
+                $query->where(function ($periods) {
+                    foreach ($this->sessionMonths as $period) {
+                        $periods->orWhere(function ($monthYear) use ($period) {
+                            $monthYear->where('sa.month', $period['month'])
+                                ->where('sa.year', $period['year']);
+                        });
+                    }
+                });
+            })
+            ->when(! $this->breakup && ! $this->sessionMonths, fn ($query) => $query
+                ->where('sa.year', $this->year)
+                ->where('sa.month', '>=', $this->month))
             ->orderBy('s.name')
             ->orderBy('sa.semester_id')
             ->get()
