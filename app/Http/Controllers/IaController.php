@@ -311,23 +311,52 @@ public function loadStudents(Request $request)
             ->exists();
     }
 
-public function history()
+    public function history(Request $request)
     {
         $teacherId = Auth::guard('teacher')->id();
+        $historyQuery = DB::table('ia_marks')->where('created_by', $teacherId);
+        $sessionOptions = (clone $historyQuery)
+            ->select('ia_marks.academic_session')
+            ->distinct()
+            ->orderByDesc('ia_marks.academic_session')
+            ->get()
+            ->map(fn ($row) => [
+                'value' => $row->academic_session ?? 'legacy',
+                'label' => $row->academic_session ?: 'Legacy (session not recorded)',
+            ]);
 
-        $sixMonthsAgo = Carbon::now()->subMonths(6);
+        $academicSession = (string) $request->query('academic_session', '');
+        if (! $sessionOptions->contains(fn ($option) => $option['value'] === $academicSession)) {
+            $currentSession = AttendanceSetting::current()?->academic_session;
+            $selectedOption = $sessionOptions->firstWhere('value', $currentSession);
+            $academicSession = $selectedOption['value'] ?? ($sessionOptions->first()['value'] ?? '');
+        }
 
-    $query = DB::table('ia_marks')
+        $semesterQuery = DB::table('ia_marks')->where('created_by', $teacherId);
+        if ($academicSession === 'legacy') {
+            $semesterQuery->whereNull('ia_marks.academic_session');
+        } elseif ($academicSession !== '') {
+            $semesterQuery->where('ia_marks.academic_session', $academicSession);
+        }
+        $semesterOptions = $semesterQuery->distinct()
+            ->orderBy('ia_marks.semester_id')
+            ->pluck('ia_marks.semester_id');
+        $semesterId = (string) $request->query('semester', '');
+        if (! $semesterOptions->contains(fn ($value) => (string) $value === $semesterId)) {
+            $semesterId = (string) $semesterOptions->first();
+        }
+
+        $query = DB::table('ia_marks')
             ->join('paper_master', 'paper_master.id', '=', 'ia_marks.paper_master_id')
             ->join('courses', 'courses.id', '=', 'ia_marks.course_id')
-            ->where('ia_marks.created_by', $teacherId) // IMPORTANT
-            ->where('ia_marks.updated_at', '>=', $sixMonthsAgo)
+            ->where('ia_marks.created_by', $teacherId)
             ->select(
                 'paper_master.id as paper_id',
                 'paper_master.name',
-                'courses.name',
+                'courses.name as course_name',
                 'ia_marks.semester_id',
                 'ia_marks.section',
+                'ia_marks.academic_session',
                 DB::raw('COUNT(DISTINCT ia_marks.student_id) as students_count'),
                 DB::raw('MAX(ia_marks.updated_at) as last_updated')
             )
@@ -336,66 +365,83 @@ public function history()
                 'paper_master.name',
                 'courses.name',
                 'ia_marks.semester_id',
-                'ia_marks.section'
+                'ia_marks.section',
+                'ia_marks.academic_session'
             )
             ->orderByDesc('last_updated');
 
-        if ($setting = AttendanceSetting::current()) {
-            $query->where('ia_marks.academic_session', $setting->academic_session);
+        if ($academicSession === 'legacy') {
+            $query->whereNull('ia_marks.academic_session');
+        } elseif ($academicSession !== '') {
+            $query->where('ia_marks.academic_session', $academicSession);
+        }
+        if ($semesterId !== '') {
+            $query->where('ia_marks.semester_id', $semesterId);
         }
 
         $papers = $query->get();
-        return view('pages.teacher.iaAttendance.history', compact('papers'));
+        return view('pages.teacher.iaAttendance.history', compact(
+            'papers',
+            'sessionOptions',
+            'semesterOptions',
+            'academicSession',
+            'semesterId'
+        ));
     }
 
-    public function show($paperId, $semesterId, $section)
+    public function show($paperId, $semesterId, $section, Request $request)
     {
+        $teacherId = auth('teacher')->id();
+        $paper = Paper::findOrFail($paperId);
+        $academicSession = (string) $request->query('academic_session', '');
+        $marksQuery = IaMark::query()
+            ->with('student')
+            ->join('student_users', 'student_users.id', '=', 'ia_marks.student_id')
+            ->where('ia_marks.paper_master_id', $paperId)
+            ->where('ia_marks.semester_id', $semesterId)
+            ->where('ia_marks.section', $section)
+            ->where('ia_marks.created_by', $teacherId);
 
-    $teacherId = auth('teacher')->id();
-    $paper = Paper::findOrFail($paperId);
-    abort_unless(PaperTimetable::forCurrentAcademicSession()
-        ->where('teacher_id', $teacherId)
-        ->where('paper_id', $paperId)
-        ->where('semester', $semesterId)
-        ->where('is_coordinator', true)
-        ->exists(), 403);
-    $marks = IaMark::forCurrentAcademicSession()->with('student')
-        ->join('student_users', 'student_users.id', '=', 'ia_marks.student_id')
-        ->where('ia_marks.paper_master_id', $paperId)
-        ->where('ia_marks.semester_id', $semesterId)
-        ->where('ia_marks.section', $section)
-        ->where('ia_marks.created_by', $teacherId)
+        if ($academicSession === 'legacy') {
+            $marksQuery->whereNull('ia_marks.academic_session');
+        } else {
+            $marksQuery->where('ia_marks.academic_session', $academicSession);
+        }
+
+        $marks = $marksQuery
         ->leftJoin('student_academic', 'student_academic.student_user_id', '=', 'student_users.id')
         ->orderBy('student_academic.roll_number')
-        ->select('ia_marks.*') 
-        ->get();
+            ->select('ia_marks.*')
+            ->get();
 
         abort_if($marks->isEmpty(), 403, 'Unauthorized access');
-        return view('pages.teacher.iaAttendance.history_show', compact('paper',
-        'marks',
-        'semesterId',
-        'section'));
-
+        return view('pages.teacher.iaAttendance.history_show', compact(
+            'paper',
+            'marks',
+            'semesterId',
+            'section'
+        ));
     }
- public function exportPdf($paperId, $semesterId, $section)
+
+    public function exportPdf($paperId, $semesterId, $section, Request $request)
     {
 
         $teacherId = auth('teacher')->id();
 
         $paper = Paper::findOrFail($paperId);
-        abort_unless(PaperTimetable::forCurrentAcademicSession()
-            ->where('teacher_id', $teacherId)
-            ->where('paper_id', $paperId)
-            ->where('semester', $semesterId)
-            ->where('is_coordinator', true)
-            ->exists(), 403);
-
-        $marks = IaMark::forCurrentAcademicSession()->with('student.academic')
+        $academicSession = (string) $request->query('academic_session', '');
+        $marksQuery = IaMark::query()->with('student.academic')
             ->join('student_users', 'student_users.id', '=', 'ia_marks.student_id')
             ->where('ia_marks.paper_master_id', $paperId)
             ->where('ia_marks.semester_id', $semesterId)
             ->where('ia_marks.section', $section)
-            ->where('ia_marks.created_by', $teacherId)
+            ->where('ia_marks.created_by', $teacherId);
+        if ($academicSession === 'legacy') {
+            $marksQuery->whereNull('ia_marks.academic_session');
+        } else {
+            $marksQuery->where('ia_marks.academic_session', $academicSession);
+        }
+        $marks = $marksQuery
             ->leftJoin('student_academic', 'student_academic.student_user_id', '=', 'student_users.id')
             ->orderBy('student_academic.roll_number')
             ->select('ia_marks.*')

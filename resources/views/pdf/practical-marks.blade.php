@@ -134,7 +134,12 @@
 
                     </td>
                     <td>
-                        {{ \App\Models\Semester::find($assignment->semester)->name ?? $assignment->semester ?? 'N/A' }}
+                        @php
+                            $semesterName = $semester !== 'unassigned'
+                                ? \App\Models\Semester::find($semester)?->name
+                                : null;
+                        @endphp
+                        {{ $semesterName ?? ($semester === 'unassigned' ? 'Not recorded' : $semester) }}
                     </td>
                     <td>{{ $record->student->academic->roll_number ?? '-' }}</td>
                     <td>{{ $record->student->academic->college_roll_number ?? '-' }}</td>

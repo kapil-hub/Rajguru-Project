@@ -8,7 +8,8 @@
             <p class="text-sm text-gray-500">
                 {{ $paper->code }} - {{ $paper->name }} |
                 Semester {{ $semesterId }} |
-                Section {{ $section }}
+                Section {{ $section }} |
+                Academic Session {{ request('academic_session') === 'legacy' ? 'Legacy' : request('academic_session') }}
             </p>
         </div>
         <div class="mb-4 flex gap-3">
@@ -16,14 +17,18 @@
             <a href="{{ route('teacher.iaMarks.exportPdf', [
         'paperId' => $paper->id,
         'semesterId' => $semesterId,
-        'section' => $section
+        'section' => $section,
+        'academic_session' => request('academic_session')
     ]) }}" class="px-6 py-2 bg-red-600 text-white rounded hover:bg-red-700">
 
                 Export PDF
 
             </a>
 
-            <a href="{{ route('teacher.iaMarks.history') }}"
+            <a href="{{ route('teacher.iaMarks.history', [
+                'academic_session' => request('academic_session'),
+                'semester' => $semesterId
+            ]) }}"
                 class="px-6 py-2 bg-gray-600 text-white rounded hover:bg-gray-700">
 
                 Back
@@ -92,7 +97,10 @@
         </div>
 
         <div class="mt-6">
-            <a href="{{ route('teacher.iaMarks.history') }}"
+            <a href="{{ route('teacher.iaMarks.history', [
+                'academic_session' => request('academic_session'),
+                'semester' => $semesterId
+            ]) }}"
                 class="px-6 py-2 bg-gray-600 text-white rounded hover:bg-gray-700">
                 Back
             </a>

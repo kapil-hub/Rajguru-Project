@@ -212,6 +212,13 @@ class MenuHelper
                 'class' => request()->routeIs('students.ia-marks') ? 'menu-item-active' : 'menu-item-inactive',
             ],
             [
+                'icon' => 'pages',
+                'name' => 'Academic History',
+                'path' => '/students/academic-history',
+                'permission' => auth('student')->check(),
+                'class' => request()->routeIs('students.academic-history') ? 'menu-item-active' : 'menu-item-inactive',
+            ],
+            [
                 'icon' => 'calendar',
                 'name' => 'My Timetable',
                 'path' => '/students/my-timetable',

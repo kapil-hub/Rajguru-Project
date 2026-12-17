@@ -58,6 +58,7 @@ class PracticalMarks extends Component
             $existing = StudentPracticalMark::forCurrentAcademicSession()->where([
                 'student_id' => $student->id,
                 'paper_id'   => $this->selectedPaper,
+                'semester_id' => $student->academic?->current_semester,
             ])->first();
 
             $this->marks[$student->id] = [
@@ -114,9 +115,25 @@ class PracticalMarks extends Component
 
     private function studentsForPaper(int $paperId)
     {
+        $assignments = PaperTimetable::forCurrentAcademicSession()
+            ->where('teacher_id', Auth::guard('teacher')->id())
+            ->where('paper_id', $paperId)
+            ->where('is_practical', true)
+            ->get(['course_id', 'semester']);
+
         return Student::with(['academic.course', 'papers'])
             ->whereHas('papers', function ($query) use ($paperId) {
                 $query->where('paper_master_id', $paperId);
+            })
+            ->whereHas('academic', function ($query) use ($assignments) {
+                $query->where(function ($academic) use ($assignments) {
+                    foreach ($assignments as $assignment) {
+                        $academic->orWhere(function ($match) use ($assignment) {
+                            $match->where('course_id', $assignment->course_id)
+                                ->where('current_semester', $assignment->semester);
+                        });
+                    }
+                });
             })
             ->leftJoin('student_academic', 'student_academic.student_user_id', '=', 'student_users.id')
             ->orderBy('student_academic.roll_number')
@@ -220,7 +237,22 @@ class PracticalMarks extends Component
         }
 
         foreach ($this->students as $student) {
+            $semesterId = $student->academic?->current_semester;
+            if (! $semesterId || ! PaperTimetable::forCurrentAcademicSession()
+                ->where('teacher_id', Auth::guard('teacher')->id())
+                ->where('paper_id', $this->selectedPaper)
+                ->where('course_id', $student->academic?->course_id)
+                ->where('semester', $semesterId)
+                ->where('is_practical', true)
+                ->exists()) {
+                session()->flash('error', 'A student semester does not match an assigned practical paper.');
+                return;
+            }
+        }
 
+        foreach ($this->students as $student) {
+
+            $semesterId = $student->academic?->current_semester;
             $ca   = $this->marks[$student->id]['ca'] ?? 0;
             $esp  = $this->marks[$student->id]['esp'] ?? 0;
             $viva = $this->marks[$student->id]['viva'] ?? 0;
@@ -236,10 +268,12 @@ class PracticalMarks extends Component
                     'student_id' => $student->id,
                     'paper_id'   => $this->selectedPaper,
                     'academic_session' => $academicSession,
+                    'semester_id' => $semesterId,
                 ],
                 [
                     'teacher_id'            => Auth::guard('teacher')->id(),
                     'academic_session'     => $academicSession,
+                    'semester_id'           => $semesterId,
                     'continuous_assessment' => $ca,
                     'end_sem_practical'     => $esp,
                     'viva_voce'             => $viva,
