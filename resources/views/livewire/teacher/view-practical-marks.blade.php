@@ -6,6 +6,28 @@
 
     <!-- Subject Cards -->
     @if(!$showStudents)
+        <div class="mb-6 flex flex-wrap gap-4 rounded-xl bg-white p-4 shadow">
+            <label class="flex flex-col gap-1 text-sm font-medium text-gray-700">
+                Academic Session
+                <select wire:model.live="academicSession" class="rounded-lg border-gray-300">
+                    @foreach($academicSessions as $session)
+                        <option value="{{ $session }}">
+                            {{ $session === 'legacy' ? 'Legacy (session not recorded)' : $session }}
+                        </option>
+                    @endforeach
+                </select>
+            </label>
+            <label class="flex flex-col gap-1 text-sm font-medium text-gray-700">
+                Semester
+                <select wire:model.live="semester" class="rounded-lg border-gray-300">
+                    @foreach($semesters as $semesterOption)
+                        <option value="{{ $semesterOption }}">
+                            {{ $semesterOption === 'unassigned' ? 'Semester not recorded' : $semesterOption }}
+                        </option>
+                    @endforeach
+                </select>
+            </label>
+        </div>
 
         <div class="grid md:grid-cols-3 gap-6">
 
@@ -59,6 +81,9 @@
 
                     <p class="text-gray-600 text-lg">
                         {{ $selectedSubject->name ?? '' }}
+                    </p>
+                    <p class="mt-1 text-sm text-gray-500">
+                        Academic Session {{ $academicSession === 'legacy' ? 'Legacy (session not recorded)' : $academicSession }} · Semester {{ $semester === 'unassigned' ? 'Not recorded' : $semester }}
                     </p>
 
                     <div class="mt-2 text-sm text-gray-500 space-x-4">
@@ -128,9 +153,9 @@
                                 @php
                                     $student = $record->student;
                                     $academic = $student?->academic;
-                                    $semester = $academic?->current_semester;
-                                    $semesterName = $semester
-                                        ? \App\Models\Semester::find($semester)?->name
+                                    $recordSemester = $record->semester_id;
+                                    $semesterName = $recordSemester
+                                        ? \App\Models\Semester::find($recordSemester)?->name
                                         : null;
                                 @endphp
 
@@ -140,7 +165,7 @@
                                     {{ $student?->name ?? '-' }}
                                 </td>
                                 <td class="px-4 py-3">
-                                    {{ $academic?->course?->program_code ?? 'N/A' }} / {{ $semesterName ?? $semester ?? '-' }}
+                                    {{ $academic?->course?->program_code ?? 'N/A' }} / {{ $semesterName ?? $recordSemester ?? '-' }}
                                 </td>
 
                                 <td class="px-4 py-3">

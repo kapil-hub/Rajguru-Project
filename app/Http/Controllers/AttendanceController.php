@@ -486,158 +486,290 @@ class AttendanceController extends Controller
         return !empty($this->slotBatches($slot));
     }
 
-public function history()
+    public function history(Request $request)
     {
         $teacherId = auth('teacher')->id();
-    $attendanceSettings = AttendanceSetting::current();
-    if($attendanceSettings?->attendance_type === 'daily'){
-            $records = StudentDailyAttendance::with('paper.course')->where('teacher_id', $teacherId)
-            ->whereExists(function ($currentPapers) {
-                $currentPapers->selectRaw('1')
-                    ->from('student_papers as sp')
-                    ->whereColumn('sp.student_user_id', 'student_daily_attendances.student_id')
-                    ->whereColumn('sp.paper_master_id', 'student_daily_attendances.paper_master_id');
-            })
-            ->when($attendanceSettings, fn ($query) => $this->applyCurrentSessionAttendanceFilters(
-                $query,
-                'student_daily_attendances',
-                $teacherId,
-                true
-            ))
-            ->select('paper_master_id',
-                'course_id',
-                'semester_id',
-                'section',
-                DB::raw('MONTH(attendance_date) as month'),
-                DB::raw('YEAR(attendance_date) as year'),
-                )
-                ->groupBy(
-                'paper_master_id',
-                'course_id',
-                'semester_id',
-                'section',
-                'month',
-                'year'
-                )
-                ->latest('year')
-                ->latest('month')
-                ->get();
-        }else{
-            $records = StudentAttendance::with('paper.course')->where('teacher_id', $teacherId)
-                ->whereExists(function ($currentPapers) {
-                    $currentPapers->selectRaw('1')
-                        ->from('student_papers as sp')
-                        ->whereColumn('sp.student_user_id', 'student_attendances.student_id')
-                        ->whereColumn('sp.paper_master_id', 'student_attendances.paper_master_id');
+        $sessionOptions = PaperTimetable::query()
+            ->where('teacher_id', $teacherId)
+            ->select('academic_session')
+            ->distinct()
+            ->orderByDesc('academic_session')
+            ->get()
+            ->map(fn ($row) => $row->academic_session ?? 'legacy')
+            ->unique()
+            ->values();
+
+        $currentSession = AttendanceSetting::current()?->academic_session;
+        $academicSession = (string) $request->query('academic_session', '');
+        if (! $sessionOptions->contains($academicSession)) {
+            $academicSession = $sessionOptions->contains($currentSession)
+                ? (string) $currentSession
+                : (string) $sessionOptions->first();
+        }
+
+        $semesterValues = StudentAttendance::query()
+            ->where('teacher_id', $teacherId)
+            ->distinct()
+            ->pluck('semester_id')
+            ->merge(
+                StudentDailyAttendance::query()
+                    ->where('teacher_id', $teacherId)
+                    ->distinct()
+                    ->pluck('semester_id')
+            )
+            ->filter()
+            ->unique()
+            ->sort()
+            ->values();
+        $years = $this->academicSessionYears($academicSession);
+        $semesterOptions = $semesterValues->filter(function ($semester) use ($teacherId, $academicSession, $years) {
+            $attendanceSettings = $this->attendanceSettingFor($academicSession, (string) $semester);
+            $sessionMonths = $attendanceSettings?->academic_session === $academicSession
+                ? $attendanceSettings->sessionMonths()
+                : [];
+
+            $monthlyHasRecords = StudentAttendance::query()
+                ->where('teacher_id', $teacherId)
+                ->where('semester_id', $semester)
+                ->where(function ($query) use ($sessionMonths, $years) {
+                    $this->applyAttendanceDateFilters(
+                        $query,
+                        'student_attendances',
+                        false,
+                        $sessionMonths,
+                        $years
+                    );
                 })
-                ->when($attendanceSettings, fn ($query) => $this->applyCurrentSessionAttendanceFilters(
-                    $query,
-                    'student_attendances',
-                    $teacherId,
-                    false
-                ))
+                ->exists();
+            if ($monthlyHasRecords) {
+                return true;
+            }
+
+            return StudentDailyAttendance::query()
+                ->where('teacher_id', $teacherId)
+                ->where('semester_id', $semester)
+                ->where(function ($query) use ($sessionMonths, $years) {
+                    $this->applyAttendanceDateFilters(
+                        $query,
+                        'student_daily_attendances',
+                        true,
+                        $sessionMonths,
+                        $years
+                    );
+                })
+                ->exists();
+        })->values();
+        $semester = (string) $request->query('semester', '');
+        if (! $semesterOptions->contains(fn ($value) => (string) $value === $semester)) {
+            $semester = (string) $semesterOptions->first();
+        }
+
+        $attendanceSettings = $this->attendanceSettingFor($academicSession, $semester);
+        $sessionMonths = $attendanceSettings?->academic_session === $academicSession
+            ? $attendanceSettings->sessionMonths()
+            : [];
+
+        if ($attendanceSettings?->attendance_type === 'daily') {
+            $records = StudentDailyAttendance::with('paper.course')
+                ->where('student_daily_attendances.teacher_id', $teacherId)
+                ->where('student_daily_attendances.semester_id', $semester)
+                ->where(function ($query) use ($sessionMonths, $years) {
+                    $this->applyAttendanceDateFilters(
+                        $query,
+                        'student_daily_attendances',
+                        true,
+                        $sessionMonths,
+                        $years
+                    );
+                })
                 ->select(
                     'paper_master_id',
                     'course_id',
                     'semester_id',
                     'section',
-                    'month',
-                    'year'
+                    DB::raw('MONTH(attendance_date) as month'),
+                    DB::raw('YEAR(attendance_date) as year')
                 )
-                ->groupBy(
-                    'paper_master_id',
-                    'course_id',
-                    'semester_id',
-                    'section',
-                    'month',
-                    'year'
-                )
+                ->groupBy('paper_master_id', 'course_id', 'semester_id', 'section', 'month', 'year')
+                ->latest('year')
+                ->latest('month')
+                ->get();
+        } else {
+            $records = StudentAttendance::with('paper.course')
+                ->where('student_attendances.teacher_id', $teacherId)
+                ->where('student_attendances.semester_id', $semester)
+                ->where(function ($query) use ($sessionMonths, $years) {
+                    $this->applyAttendanceDateFilters(
+                        $query,
+                        'student_attendances',
+                        false,
+                        $sessionMonths,
+                        $years
+                    );
+                })
+                ->select('paper_master_id', 'course_id', 'semester_id', 'section', 'month', 'year')
+                ->groupBy('paper_master_id', 'course_id', 'semester_id', 'section', 'month', 'year')
                 ->latest('year')
                 ->latest('month')
                 ->get();
         }
-        // echo "<pre>";print_r($records->toArray());die;
-        return view('pages.teacher.attendance.history', compact('records'));
+
+        return view('pages.teacher.attendance.history', compact(
+            'records',
+            'sessionOptions',
+            'semesterOptions',
+            'academicSession',
+            'semester'
+        ));
     }
 
-    public function show($paperId, $month, $year)
+    public function show($paperId, $month, $year, Request $request)
     {
         $teacherId = auth('teacher')->id();
-         $attendanceSettings = AttendanceSetting::current();
-         if($attendanceSettings?->attendance_type === 'daily'){
-             abort_unless(
-                 $this->isCurrentTeacherAssignment($teacherId, $paperId),
-                 404
-             );
-             abort_if(
-                 $attendanceSettings && ! $attendanceSettings->includesMonthYear((int) $month, (int) $year),
-                 404
-             );
-
-             $dailyAttendanceQuery = StudentDailyAttendance::where('teacher_id', $teacherId)
+        $academicSession = (string) $request->query(
+            'academic_session',
+            AttendanceSetting::current()?->academic_session ?? ''
+        );
+        $semester = (string) $request->query('semester', '');
+        if ($semester === '') {
+            $semester = (string) StudentAttendance::where('teacher_id', $teacherId)
                 ->where('paper_master_id', $paperId)
-                 ->whereMonth('attendance_date', $month)
-                 ->whereYear('attendance_date', $year);
-             if ($attendanceSettings) {
-                 $this->applyCurrentSessionAttendanceFilters($dailyAttendanceQuery, 'student_daily_attendances', $teacherId, true);
-             }
-             $attendancesByStudent = $dailyAttendanceQuery->get()->groupBy('student_id');
+                ->where('month', $month)
+                ->where('year', $year)
+                ->value('semester_id');
+        }
 
-             $records = [];
-             foreach ($attendancesByStudent as $studentId => $attendances) {
-                 $student = \App\Models\Student::findOrFail($studentId);
-                $lecture_working_days   = $attendances->filter(fn ($attendance) => $attendance->lecture !== null)->count();
-                $lecture_present_days   = $attendances->where('lecture', 1)->count();
-                $tute_working_days      = $attendances->filter(fn ($attendance) => $attendance->tute !== null)->count();
-                $tute_present_days      = $attendances->where('tute', 1)->count();
-                $practical_working_days = $attendances->filter(fn ($attendance) => $attendance->practical !== null)->count();
-                $practical_present_days = $attendances->where('practical', 1)->count();
-
-                $records[] = (object)[
-                    'student' => $student,
-                    'lecture_working_days' => $lecture_working_days,
-                    'lecture_present_days' => $lecture_present_days,
-                    'tute_working_days' => $tute_working_days,
-                    'tute_present_days' => $tute_present_days,
-                    'practical_working_days' => $practical_working_days,
-                    'practical_present_days' => $practical_present_days,
-                ];
-
-            }
-            return view('pages.teacher.attendance.history_show', compact('records', 'month', 'year'));
-
-        }else{
+        if ($academicSession !== 'legacy') {
             abort_unless(
-                $this->isCurrentTeacherAssignment($teacherId, $paperId),
+                in_array((int) $year, $this->academicSessionYears($academicSession), true),
                 404
             );
-            abort_if(
-                $attendanceSettings && ! $attendanceSettings->includesMonthYear((int) $month, (int) $year),
-                404
-            );
+        }
 
-            $recordsQuery = StudentAttendance::where([
-                'teacher_id' => $teacherId,
-                'paper_master_id' => $paperId,
-                'month' => $month,
-                'year' => $year,
-            ])
-                ->when($attendanceSettings, fn ($query) => $this->applyCurrentSessionAttendanceFilters(
-                    $query,
-                    'student_attendances',
-                    $teacherId,
-                    false
-                ))
-                ->whereHas('student.papers', fn ($query) => $query->where('paper_master_id', $paperId))
-                ->with('student')
-                ;
+        $attendanceSettings = $this->attendanceSettingFor($academicSession, $semester);
+        abort_if(
+            $attendanceSettings?->academic_session === $academicSession
+            && ! $attendanceSettings->includesMonthYear((int) $month, (int) $year),
+            404
+        );
 
-            $records = $recordsQuery->get();
+        if ($attendanceSettings?->attendance_type === 'daily') {
+            $attendancesByStudent = StudentDailyAttendance::where('teacher_id', $teacherId)
+                ->where('paper_master_id', $paperId)
+                ->where('semester_id', $semester)
+                ->whereMonth('attendance_date', $month)
+                ->whereYear('attendance_date', $year)
+                ->get()
+                ->groupBy('student_id');
+
+            $records = [];
+            foreach ($attendancesByStudent as $studentId => $attendances) {
+                $student = \App\Models\Student::findOrFail($studentId);
+                $records[] = (object) [
+                    'student' => $student,
+                    'lecture_working_days' => $attendances->filter(fn ($attendance) => $attendance->lecture !== null)->count(),
+                    'lecture_present_days' => $attendances->where('lecture', 1)->count(),
+                    'tute_working_days' => $attendances->filter(fn ($attendance) => $attendance->tute !== null)->count(),
+                    'tute_present_days' => $attendances->where('tute', 1)->count(),
+                    'practical_working_days' => $attendances->filter(fn ($attendance) => $attendance->practical !== null)->count(),
+                    'practical_present_days' => $attendances->where('practical', 1)->count(),
+                ];
+            }
 
             return view('pages.teacher.attendance.history_show', compact(
-                'records', 'month', 'year'
+                'records',
+                'month',
+                'year',
+                'academicSession'
             ));
         }
+
+        $records = StudentAttendance::where([
+            'teacher_id' => $teacherId,
+            'paper_master_id' => $paperId,
+            'month' => $month,
+            'year' => $year,
+        ])
+            ->where('semester_id', $semester)
+            ->with('student')
+            ->get();
+
+        return view('pages.teacher.attendance.history_show', compact(
+            'records',
+            'month',
+            'year',
+            'academicSession'
+        ));
+    }
+
+    private function academicSessionYears(string $academicSession): array
+    {
+        if (preg_match('/^\d{4}$/', $academicSession)) {
+            return [(int) $academicSession];
+        }
+
+        if (preg_match('/^(\d{4})\D+(\d{2,4})$/', $academicSession, $matches)) {
+            $startYear = (int) $matches[1];
+            $endYear = strlen($matches[2]) === 2
+                ? (int) (substr((string) $startYear, 0, 2) . $matches[2])
+                : (int) $matches[2];
+
+            return array_values(array_unique([$startYear, $endYear]));
+        }
+
+        return [];
+    }
+
+    private function attendanceSettingFor(string $academicSession, string $semester): ?AttendanceSetting
+    {
+        if ($academicSession === 'legacy') {
+            return null;
+        }
+
+        if ($academicSession !== '' && $semester !== '') {
+            $semesterType = (int) $semester % 2 === 1 ? 'odd' : 'even';
+            $setting = AttendanceSetting::query()
+                ->where('academic_session', $academicSession)
+                ->where('semester_type', $semesterType)
+                ->latest('id')
+                ->first();
+
+            if ($setting) {
+                return $setting;
+            }
+
+            return null;
+        }
+
+        return AttendanceSetting::current();
+    }
+
+    private function applyAttendanceDateFilters($query, string $table, bool $daily, array $months, array $years): void
+    {
+        if ($months !== []) {
+            foreach ($months as $month) {
+                $query->orWhere(function ($monthQuery) use ($table, $daily, $month) {
+                    if ($daily) {
+                        $monthQuery->whereYear($table . '.attendance_date', $month['year'])
+                            ->whereMonth($table . '.attendance_date', $month['month']);
+                    } else {
+                        $monthQuery->where($table . '.year', $month['year'])
+                            ->where($table . '.month', $month['month']);
+                    }
+                });
+            }
+
+            return;
+        }
+
+        foreach ($years as $year) {
+            if ($daily) {
+                $query->orWhereYear($table . '.attendance_date', $year);
+            } else {
+                $query->orWhere($table . '.year', $year);
+            }
+        }
+
     }
 
 

@@ -14,6 +14,7 @@ class StudentPracticalMark extends Model
         'paper_id',
         'teacher_id',
         'academic_session',
+        'semester_id',
         'continuous_assessment',
         'end_sem_practical',
         'viva_voce',

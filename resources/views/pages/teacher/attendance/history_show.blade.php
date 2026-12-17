@@ -5,6 +5,8 @@
 
     <h1 class="text-2xl font-bold mb-4">
         Attendance Details ({{ \Carbon\Carbon::createFromDate((int)$year, (int)$month, 1)->format('F Y') }})
+        · Semester {{ request('semester') }}
+        · Academic Session {{ $academicSession }}
     </h1>
 
     <div class="bg-white shadow rounded-2xl shadow-md p-6 mb-6 border-l-8 border-indigo-600">

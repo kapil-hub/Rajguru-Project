@@ -11,9 +11,14 @@ if (! function_exists('is_registration_open')) {
             return false;
         }
         $student = auth('student')->user();
+        $academic = $student?->academic;
 
-        $deptId   = $student->academic->department_id;
-        $courseId = $student->academic->course_id;
+        if (! $academic || ! $academic->department_id || ! $academic->course_id) {
+            return false;
+        }
+
+        $deptId   = $academic->department_id;
+        $courseId = $academic->course_id;
         $today    = Carbon::today();
 
         return RegistrationWindow::where('department_id', $deptId)

@@ -4,71 +4,140 @@ namespace App\Livewire\Teacher;
 
 use Livewire\Component;
 use App\Models\StudentPracticalMark;
-use App\Models\PaperTimetable;
 use App\Models\Paper;
+use App\Models\AttendanceSetting;
 use Illuminate\Support\Facades\Auth;
 use Barryvdh\DomPDF\Facade\Pdf;
 
 class ViewPracticalMarks extends Component
 {
     public $subjects = [];
+    public $academicSessions = [];
+    public $semesters = [];
+    public $academicSession = '';
+    public $semester = '';
     public $selectedPaper = null;
     public $students = [];
     public $showStudents = false;
     public $selectedSubject = null;
-    public $assignment = [];
    
 
     public function mount()
     {
-        // Get paper IDs where this teacher has entered marks
-        $markedPaperIds = StudentPracticalMark::forCurrentAcademicSession()
-            ->where('teacher_id', Auth::guard('teacher')->id())
+        $this->academicSessions = $this->matchingPracticalMarksQuery()
+            ->select('student_practical_marks.academic_session')
             ->distinct()
-            ->pluck('paper_id')
-            ->toArray();
+            ->orderByDesc('student_practical_marks.academic_session')
+            ->get()
+            ->map(fn ($row) => $row->academic_session ?? 'legacy')
+            ->unique()
+            ->values();
 
-        $paperIds = PaperTimetable::forCurrentAcademicSession()
-            ->where('teacher_id', Auth::guard('teacher')->id())
-            ->where('is_practical', true)
-            ->whereIn('paper_id', $markedPaperIds)
+        $currentSession = AttendanceSetting::current()?->academic_session;
+        $this->academicSession = $this->academicSessions->contains($currentSession)
+            ? $currentSession
+            : (string) $this->academicSessions->first();
+
+        $this->loadSemesters();
+        $this->semester = (string) $this->semesters->first();
+        $this->loadSubjects();
+    }
+
+    public function updatedAcademicSession(): void
+    {
+        $this->loadSemesters();
+        $this->semester = (string) $this->semesters->first();
+        $this->resetSelection();
+        $this->loadSubjects();
+    }
+
+    public function updatedSemester(): void
+    {
+        $this->resetSelection();
+        $this->loadSubjects();
+    }
+
+    private function loadSemesters(): void
+    {
+        $this->semesters = $this->matchingPracticalMarksQuery($this->academicSession)
+            ->select('student_practical_marks.semester_id')
+            ->whereNotNull('student_practical_marks.semester_id')
             ->distinct()
-            ->pluck('paper_id');
+            ->orderBy('student_practical_marks.semester_id')
+            ->pluck('student_practical_marks.semester_id');
 
-        $this->subjects = Paper::whereIn('id', $paperIds)->get();
-        
+        if ($this->matchingPracticalMarksQuery($this->academicSession, 'unassigned')->exists()) {
+            $this->semesters->push('unassigned');
+        }
+    }
+
+    private function loadSubjects(): void
+    {
+        $paperIds = $this->semester !== ''
+            ? $this->matchingPracticalMarksQuery($this->academicSession, $this->semester)
+                ->distinct()
+                ->pluck('student_practical_marks.paper_id')
+            : collect();
+
+        $this->subjects = Paper::whereIn('id', $paperIds)->orderBy('name')->get();
+    }
+
+    private function resetSelection(): void
+    {
+        $this->selectedPaper = null;
+        $this->selectedSubject = null;
+        $this->students = [];
+        $this->showStudents = false;
     }
 
     public function viewStudents($id)
     {
-        $this->selectedSubject = $this->assignedPracticalPaper($id);
+        $this->selectedSubject = $this->ownedPracticalPaper($id);
         $this->selectedPaper = $id;
-       $this->students = StudentPracticalMark::forCurrentAcademicSession()
+        $this->students = $this->matchingPracticalMarksQuery($this->academicSession, $this->semester)
             ->with(['student.academic'])
             ->join('student_users', 'student_practical_marks.student_id', '=', 'student_users.id')
-           ->leftJoin('student_academic', 'student_academic.student_user_id', '=', 'student_users.id')
+            ->leftJoin('student_academic', 'student_academic.student_user_id', '=', 'student_users.id')
             ->where('student_practical_marks.paper_id', $id)
-            ->where('student_practical_marks.teacher_id', Auth::guard('teacher')->id())
-           ->orderBy('student_academic.roll_number')
+            ->orderBy('student_academic.roll_number')
             ->select('student_practical_marks.*') // important to avoid column conflicts
             ->get();
-        $this->assignment = PaperTimetable::forCurrentAcademicSession()
-            ->where('teacher_id', Auth::guard('teacher')->id())
-            ->where('paper_id', $id)
-            ->where('is_practical', true)
-            ->firstOrFail();
         $this->showStudents = true;
     }
 
-    private function assignedPracticalPaper(int $paperId): Paper
+    private function ownedPracticalPaper(int $paperId): Paper
     {
         return Paper::query()
             ->whereKey($paperId)
-            ->whereIn('id', PaperTimetable::forCurrentAcademicSession()
-                ->where('teacher_id', Auth::guard('teacher')->id())
-                ->where('is_practical', true)
-                ->select('paper_id'))
+            ->whereIn(
+                'id',
+                $this->matchingPracticalMarksQuery($this->academicSession, $this->semester)
+                    ->select('student_practical_marks.paper_id')
+            )
             ->firstOrFail();
+    }
+
+    private function matchingPracticalMarksQuery(
+        ?string $academicSession = null,
+        ?string $semester = null
+    ): \Illuminate\Database\Eloquent\Builder
+    {
+        $query = StudentPracticalMark::query()
+            ->where('student_practical_marks.teacher_id', Auth::guard('teacher')->id());
+
+        if ($academicSession === 'legacy') {
+            $query->whereNull('student_practical_marks.academic_session');
+        } elseif ($academicSession !== null && $academicSession !== '') {
+            $query->where('student_practical_marks.academic_session', $academicSession);
+        }
+
+        if ($semester === 'unassigned') {
+            $query->whereNull('student_practical_marks.semester_id');
+        } elseif ($semester !== null && $semester !== '') {
+            $query->where('student_practical_marks.semester_id', $semester);
+        }
+
+        return $query;
     }
 
      public function isOnlyTotal()
@@ -101,11 +170,11 @@ class ViewPracticalMarks extends Component
             return;
         }
 
-        $this->selectedSubject = $this->assignedPracticalPaper((int) $this->selectedSubject->id);
+        $this->selectedSubject = $this->ownedPracticalPaper((int) $this->selectedSubject->id);
         $pdf = Pdf::loadView('pdf.practical-marks', [
             'subject' => $this->selectedSubject,
             'students' => $this->students,
-            'assignment' => $this->assignment,
+            'semester' => $this->semester,
             'showTotalOnly'=>$this->isOnlyTotal(),
         ])->setPaper('a4', 'landscape');
 

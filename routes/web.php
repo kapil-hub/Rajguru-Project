@@ -278,6 +278,10 @@ Route::middleware('auth:student')->prefix('students')->group(function(){
         return view("pages.ia-marks-show");
     })->name('students.ia-marks');
 
+    Route::get('/academic-history', function () {
+        return view('pages.students.academic-history');
+    })->name('students.academic-history');
+
     Route::get('/my-timetable', function () {
         return view('pages.students.my-timetable');
     })->name('students.timetable.index');
