@@ -270,7 +270,7 @@ class AttendanceController extends Controller
             ])
             ->values();
 
-        $isLocked = [1,2,3,4];
+        $isLocked = [];
 
         return view('pages.teacher.attendance.pending', compact(
             'assignments',
